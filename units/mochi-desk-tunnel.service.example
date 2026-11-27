@@ -1,0 +1,11 @@
+[Unit]
+Description=Mochi's Chrome on the desktop, forwarded to localhost:9333 on the home server
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -i %h/.ssh/mochi_ed25519 -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -L 127.0.0.1:9333:127.0.0.1:9333 user@desk.local
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""A recorded call on the NAS that got its transcript."""
+import json, subprocess
+d = json.loads(subprocess.run(["mochi-sense", "calls", "feed"], capture_output=True, text=True, timeout=120).stdout or "{}")
+for key, exts in (d.get("calls") or {}).items():
+    if ".txt" in exts:
+        print(f"{key}\ta recorded call now has its transcript: {key} (mochi-sense calls)")

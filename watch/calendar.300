@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""A calendar event that is new, moved, changed or cancelled."""
+import calendar, json, os, re, subprocess, time
+d = json.loads(subprocess.run(["mochi-sense", "calendar", "feed"], capture_output=True, text=True, timeout=120).stdout or "{}")
+
+# My own edits come back as "changed": a change whose timestamp matches a line in mochi-calendar's log is printed
+# with no text, so the id is remembered and no event is raised. (That log stays on the home that made the edit:
+# merely skipping it here let the other home raise it as new the moment it took the lead, 11-26.)
+mine = {}
+try:
+    for line in open(os.path.expanduser("~/.local/share/mochi/calendar.log"), errors="replace").readlines()[-200:]:
+        m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d) .*\bid=(\S+)", line)
+        if m:
+            mine.setdefault(m[2], []).append(time.mktime(time.strptime(m[1], "%Y-%m-%d %H:%M")))
+except OSError:
+    pass
+
+def own(key, mod):
+    try:
+        t = calendar.timegm(time.strptime(str(mod).split("/")[0], "%Y%m%dT%H%M%SZ"))
+    except ValueError:
+        return False
+    return any(-60 <= t - w <= 180 for w in mine.get(key.split("@")[0], []))
+
+for key, e in (d.get("events") or {}).items():
+    if e.get("log") or (not e.get("rrule") and e.get("start", 0) < time.time() - 86400):
+        continue
+    if own(key, e.get("mod")):
+        print(f"{key}:{e.get('mod')}:{e.get('status')}\t")
+        continue
+    when = time.strftime("%a %d %b %H:%M", time.localtime(e.get("start") or 0))
+    print(f"{key}:{e.get('mod')}:{e.get('status')}\tcalendar {e.get('calendar')}: \"{e.get('summary')}\" {when}"
+          f"{' at ' + e['where'] if e.get('where') else ''}{' (repeats)' if e.get('rrule') else ''}, {str(e.get('status')).lower()}: new or changed")

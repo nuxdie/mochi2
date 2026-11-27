@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""What his phone noticed: messages in other apps, calls, places."""
+import json, os, subprocess
+def js(cmd):
+    try:
+        return json.loads(subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout or "{}")
+    except (ValueError, subprocess.SubprocessError, OSError):
+        return {}
+items = js(["mochi-sense", "phone", "feed"]).get("items") or {}
+TG = "phone:notif:Telegram:"
+covered = {"Mochi"}  # my own messages echoing back from the phone: not news
+if any(k.startswith(TG) for k in items):
+    # Chats the people sense already raises (same test as watch/people.120): one message, one event, not two.
+    # If neither source answers, the last good list is used, so a bad minute does not replay a day of old notifications.
+    cache = os.path.expanduser("~/.cache/mochi-phone-sense-covered.json")
+    d = js(["mochi-sense", "telegram", "counts"])
+    if not d.get("ok"):
+        d = js(["mochi-tg", "counts"])
+    names = sorted(c.get("name") for c in (d.get("dialogs") or {}).values()
+                   if c.get("kind") in ("user", "group") and not c.get("archived") and c.get("name"))
+    try:
+        if names:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            with open(cache + ".tmp", "w") as f:
+                json.dump(names, f)
+            os.replace(cache + ".tmp", cache)
+        else:
+            names = json.load(open(cache))
+    except (OSError, ValueError):
+        pass
+    covered |= set(names)
+for key, it in items.items():
+    if key.startswith(TG) and key[len(TG):].rsplit(":", 1)[0] in covered:
+        continue
+    print(f"{key}:{it.get('revision')}\t{it.get('line')}")

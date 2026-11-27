@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run on the far home before the link connects: end the leftovers of earlier links there. A link that died without a
+# goodbye (router restart, address change, the home's internet dropping) leaves a session on this side that keeps the
+# link's ports for hours, and no new link can open them. A link session is the one with no command and no terminal
+# ("sshd-session: USER"); sessions that run a command ("…@notty") or have a terminal are left alone.
+pkill -u "$USER" -f "^sshd-session: $USER\$"
+sleep 1
+exit 0

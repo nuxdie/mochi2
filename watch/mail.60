@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""New mail that a person or a service sent him (bulk mail is left alone)."""
+import json, subprocess
+d = json.loads(subprocess.run(["mochi-sense", "mail", "feed"], capture_output=True, text=True, timeout=120).stdout or "{}")
+for mid, m in (d.get("messages") or {}).items():
+    if not m.get("sent") and not m.get("bulk"):
+        print(f"{mid}\tmail to {m.get('account')} from {m.get('from')}: {m.get('subject')} (read it: mochi-sense mail show id:{mid})")

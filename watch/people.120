@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""People writing to him on Telegram (his account): a chat that grew. Archived chats, bots and channels are left alone.
+A chat in full swing is one event, not one per message: a new count is reported once the chat has been quiet for
+QUIET seconds, or after LONGEST seconds of a conversation that never pauses (11-24: 10 runs in 30 min on banter).
+The two sources count differently, so when the leading home changes, the source that was out of use sees every chat
+that grew meanwhile as new (11-24: six old chats at once on a failover). Each pass leaves in the database which
+source looked, when, and which chats it had not reported yet; the first pass of the other source stays silent about
+a chat whose newest message is older than that and was not waiting (`mochi-tg counts` gives the message times).
+A chat that grew only by his own messages (a file he sent, the userbot's link reply) is nobody writing to him: it is
+read once at report time and passed over in silence (11-26: a run woken at 19:03 by his own 18:56 document).
+A chat he is answering live is his own: while his last message there is under LIVE seconds old it waits (looked at again
+every PEEK seconds), and is told once he has left it, or after HOLD seconds at most (11-26 night: 13 runs, all
+"nothing", on banter he was in himself from 23:16 to 01:10). Told it still is: plans made in chat go on the calendar."""
+import json, os, re, subprocess, time
+from datetime import datetime
+QUIET, LONGEST, LIVE, PEEK, HOLD = 300, 1200, 1800, 300, 7200
+STATE = os.path.expanduser("~/.cache/mochi-people-sense.json")
+def counts(cmd):
+    try:
+        return json.loads(subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout or "{}")
+    except ValueError:
+        return {}
+def sql(s):
+    try:
+        return [json.loads(ln) for ln in subprocess.run(["mochi", "sql", s], capture_output=True, text=True, timeout=60).stdout.splitlines() if ln.startswith("{")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+def only_his(did, s, grew):
+    """True when everything new since the last report is his own outgoing. `grew` = how many messages (archive), else None."""
+    try:
+        out = subprocess.run(["mochi-tg", "read", str(did), "--limit", "40", "--chars", "20"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    msgs = [(int(m.group(1)), bool(m.group(2))) for m in re.finditer(r"^- \[id (\d+)\] \S+ \d+ \S+ \d+:\d+ (me: )?", out, re.M)]
+    if not msgs:
+        return False
+    seen, s["seen"] = s.get("seen"), max(i for i, _ in msgs)
+    if seen:
+        new = [mine_ for i, mine_ in msgs if i > seen]
+        if len(new) == len(msgs):  # more new than was read: can't know
+            return False
+    elif grew and 0 < grew < len(msgs):
+        new = [mine_ for _, mine_ in msgs[-grew:]]
+    else:
+        return False
+    return bool(new) and all(new)
+def his_last(did):
+    """Seconds since his own newest message in the chat, or None."""
+    try:
+        out = subprocess.run(["mochi-tg", "read", str(did), "--limit", "15", "--chars", "10"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ts = re.findall(r"^- \[id \d+\] \S+ (\d+ \S+) (\d+:\d+) me: ", out, re.M)
+    if not ts:
+        return None
+    y = datetime.now().year
+    try:
+        t = datetime.strptime(f"{ts[-1][0]} {y} {ts[-1][1]}", "%d %b %Y %H:%M")
+    except ValueError:
+        return None
+    if t > datetime.now().replace(second=59):
+        t = t.replace(year=y - 1)
+    return (datetime.now() - t).total_seconds()
+src, d = "archive", counts(["mochi-sense", "telegram", "counts"])
+if not d.get("ok"):  # away from home the archive can't be reached: Telegram itself, which counts differently
+    src, d = "live", counts(["mochi-tg", "counts"])
+try:
+    st = json.load(open(STATE))
+except (OSError, ValueError):
+    st = {}
+now, mine = time.time(), st.setdefault(src, {})
+prev = (sql("select v from kv where k='people:pass'") or [{}])[0].get("v") or {}
+handover = bool(d.get("dialogs")) and prev.get("src") not in (None, src) and now - prev.get("at", 0) < 900
+times = {}
+if handover and src == "archive":  # the archive has no message times: Telegram is asked once
+    times = {k: v.get("date") for k, v in (counts(["mochi-tg", "counts"]).get("dialogs") or {}).items()}
+for did, c in (d.get("dialogs") or {}).items():
+    if c.get("kind") in ("user", "group") and not c.get("archived") and c.get("name") != "Mochi":
+        n = c.get("n", c.get("top"))
+        s, when = mine.get(did), c.get("date") or times.get(did)
+        if handover and (not s or s["n"] != n) and did not in prev.get("pending", []) and when and when <= prev["at"] - 120:
+            s = {"n": n, "since": 0, "out": n, "out_at": now, "mute": n}  # the other source told of it already
+        s = s or {"n": n, "since": 0, "out": n, "out_at": now}  # first sight: report as it stands
+        if handover and s["n"] != n:
+            s["out_at"] = now  # it was waiting to go quiet under the other source: the wait starts over, not LONGEST at once
+        if s["n"] != n:
+            s["n"], s["since"] = n, now
+        due = s["out"] != n and (now - s["since"] >= QUIET or now - s["out_at"] >= LONGEST)
+        if due and now - s.get("peek", 0) < PEEK:
+            due = False
+        elif due and now - s["out_at"] < HOLD:
+            ago = his_last(did)
+            if ago is not None and ago < LIVE:
+                s["peek"], due = now, False  # he is in it right now
+        if due:
+            grew = n - s["out"] if src == "archive" and isinstance(n, int) and isinstance(s["out"], int) else None
+            s["out"], s["out_at"] = n, now
+            if only_his(did, s, grew):
+                s["mute"] = n
+        elif s["out"] == n:
+            s["out_at"] = now
+        mine[did] = s
+        if s.get("mute") != s["out"]:
+            print(f"{src}\t{did}:{s['out']}\tTelegram: something new in his chat with {c.get('name')} ({c.get('kind')}, id {did}; read it: mochi-tg read {did})")
+if d.get("dialogs"):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    json.dump(st, open(STATE + ".tmp", "w"))
+    os.replace(STATE + ".tmp", STATE)
+    sql("insert into kv values('people:pass','%s') on conflict(k) do update set v=excluded.v" % json.dumps(
+        {"src": src, "at": now, "pending": [k for k, s in mine.items() if s["n"] != s["out"]]}))

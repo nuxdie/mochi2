@@ -1,0 +1,15 @@
+#!/bin/sh
+# Before the service starts: if its own code doesn't compile, or the service has crashed three times in three minutes,
+# put back the last version that ran healthily (the service saves one after ten good minutes) and say so.
+D=$HOME/.local/share/mochi2; F=$HOME/mochi2/mochi
+now=$(date +%s); n=0
+for t in $(cat "$D/crashes" 2>/dev/null); do [ $((now - t)) -lt 180 ] && n=$((n + 1)); done
+if ! python3 -m py_compile "$F" 2>"$D/compile.err" || [ "$n" -ge 3 ]; then
+  if [ -f "$D/mochi.good" ] && ! cmp -s "$D/mochi.good" "$F"; then
+    cp "$F" "$D/mochi.bad"; cp "$D/mochi.good" "$F"
+    { echo "crashed $n times in three minutes"; cat "$D/compile.err"; } > "$D/rolled-back"
+    : > "$D/crashes"
+    echo "mochi: put the last good code back"
+  fi
+fi
+exit 0

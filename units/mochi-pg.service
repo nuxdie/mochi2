@@ -1,0 +1,15 @@
+[Unit]
+Description=Mochi's database (Postgres; this home's copy)
+ConditionPathExists=%h/.local/share/mochi2/pg/PG_VERSION
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/postgresql/18/bin/postgres -D %h/.local/share/mochi2/pg
+KillMode=mixed
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=3
+TimeoutSec=120
+
+[Install]
+WantedBy=default.target

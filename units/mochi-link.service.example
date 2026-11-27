@@ -1,0 +1,13 @@
+[Unit]
+Description=Mochi's link between its two homes (primary opens it; database and beacons go through both ways)
+After=network-online.target
+
+[Service]
+# A connection that died without a goodbye can leave its ports held on the far side: free them first.
+ExecStartPre=-/usr/bin/ssh -i %h/.ssh/mochi_ed25519 -o BatchMode=yes -o ConnectTimeout=10 user@cloud.example.com mochi2/units/free-link-ports
+ExecStart=/usr/bin/ssh -N -i %h/.ssh/mochi_ed25519 -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -L 127.0.0.1:6432:127.0.0.1:5432 -L 127.0.0.1:6477:127.0.0.1:8376 -R 127.0.0.1:6432:127.0.0.1:5432 -R 127.0.0.1:6477:127.0.0.1:8376 user@cloud.example.com
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

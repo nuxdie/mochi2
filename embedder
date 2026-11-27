@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Turns texts into vectors with two multilingual models on this machine: a small quick one (a) and a large one (b)
+that wants to know whether a text is a question or a passage. One JSON object per line in: {"kind": "query"|"passage",
+"texts": [...]}; one JSON object per line out: {"a": [vectors], "b": [vectors]}. The service keeps one of these running."""
+import json, sys
+from fastembed import TextEmbedding
+from pathlib import Path
+MODELS = str(Path.home() / ".local/share/mochi2/models")  # on disk: the default is /tmp, which is memory and is emptied at boot
+small = TextEmbedding("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", threads=2, cache_dir=MODELS)
+large = TextEmbedding("intfloat/multilingual-e5-large", threads=2, cache_dir=MODELS)
+vectors = lambda model, texts: [[round(float(x), 5) for x in v] for v in model.embed(texts, batch_size=8)]
+print("ready", flush=True)
+for line in sys.stdin:
+    d = json.loads(line)
+    texts = [t[:1200] or "-" for t in d["texts"]]
+    print(json.dumps({"a": vectors(small, texts), "b": vectors(large, [f"{d.get('kind', 'passage')}: {t}" for t in texts])}), flush=True)

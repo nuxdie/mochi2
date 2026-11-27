@@ -1,0 +1,13 @@
+#!/bin/sh
+# Sync between the desktop working copy and both homes. Mochi can edit its own code on the leader,
+# so pull newer files from PRIMARY first, then push newer files to both homes.
+# Set PRIMARY and STANDBY (e.g. export PRIMARY=user@home.local STANDBY=user@cloud.example.com).
+set -e
+cd "$(dirname "$0")"
+: "${PRIMARY:?set PRIMARY=user@home.local}"
+: "${STANDBY:?set STANDBY=user@cloud.example.com}"
+X="--exclude .git --exclude __pycache__ --exclude mochi.service"
+rsync -au $X "$PRIMARY:mochi2/" ./ && echo "pulled newer files from $PRIMARY"
+for h in "$PRIMARY" "$STANDBY"; do
+  rsync -au $X ./ "$h:mochi2/" && echo "pushed to $h"
+done

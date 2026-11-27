@@ -1,0 +1,16 @@
+[Unit]
+Description=Mochi: the bus, the runs, and which home leads
+After=mochi-pg.service network-online.target
+Wants=mochi-pg.service
+
+[Service]
+ExecStartPre=%h/mochi2/units/prestart
+ExecStart=%h/mochi2/mochi run
+ExecStopPost=/bin/sh -c '[ "$SERVICE_RESULT" = success ] || date +%%s >> %h/.local/share/mochi2/crashes'
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
